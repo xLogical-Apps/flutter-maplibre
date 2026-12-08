@@ -18,6 +18,30 @@ final class MapLibreMapStateIos extends MapLibreMapState {
   MLNMapView? _mapView;
   bool _pendingStyleLoaded = true;
 
+  /// The initial pitch of [MapOptions.initPitch], until the view has a size.
+  double? _pendingInitPitch;
+
+  /// Applies the initial pitch without animation as soon as the view has a
+  /// size, keeping the zoom level. Called on creation and on every delegate
+  /// callback until it succeeds.
+  void _applyPendingInitPitch(MLNMapView mapView) {
+    final pitch = _pendingInitPitch;
+    if (pitch == null) return;
+    final size = mapView.frame.size;
+    if (size.width <= 0 || size.height <= 0) return;
+    _pendingInitPitch = null;
+    final zoom = mapView.zoomLevel;
+    final ffiCamera = mapView.camera;
+    ffiCamera.pitch = pitch;
+    ffiCamera.altitude = Helpers.zoomLevelToAltitudeWithZoomLevel(
+      zoom,
+      pitch: pitch,
+      latitude: ffiCamera.centerCoordinate.latitude,
+      size: size,
+    );
+    mapView.setCamera(ffiCamera, animated: false);
+  }
+
   @override
   StyleControllerIos? style;
 
@@ -105,7 +129,11 @@ final class MapLibreMapStateIos extends MapLibreMapState {
     }
     mapView.zoomLevel = options.initZoom;
     mapView.direction = options.initBearing;
-    // TODO apply initial pitch
+    // The pitch needs the size of the view: the camera converts zoom to
+    // altitude with it, and the view is still 0 x 0 here. It is applied
+    // once the view has a size (see _applyPendingInitPitch).
+    _pendingInitPitch = options.initPitch > 0 ? options.initPitch : null;
+    _applyPendingInitPitch(mapView);
     widget.onEvent?.call(MapEventMapCreated(mapController: this));
     widget.onMapCreated?.call(this);
     setState(() {
@@ -461,6 +489,7 @@ final class MapLibreMapStateIos extends MapLibreMapState {
 
   /// MLNMapViewDelegate method called when map has finished loading
   void _didFinishLoadingStyle(MLNMapView mapView, MLNStyle mlnStyle) {
+    _applyPendingInitPitch(mapView);
     if (!_pendingStyleLoaded) return;
     _pendingStyleLoaded = false;
 
@@ -480,6 +509,7 @@ final class MapLibreMapStateIos extends MapLibreMapState {
     int mlnChangeReason,
     bool animated,
   ) {
+    _applyPendingInitPitch(mapView);
     const apiReasons = {
       MLNCameraChangeReason.MLNCameraChangeReasonGestureOneFingerZoom,
       MLNCameraChangeReason.MLNCameraChangeReasonGesturePan,
@@ -508,6 +538,7 @@ final class MapLibreMapStateIos extends MapLibreMapState {
     int reason,
     bool animated,
   ) {
+    _applyPendingInitPitch(mapView);
     _onCameraMoved(mapView);
     widget.onEvent?.call(const MapEventCameraIdle());
   }
@@ -529,10 +560,12 @@ final class MapLibreMapStateIos extends MapLibreMapState {
 
   /// MLNMapViewDelegate method called when map becomes idle
   void _didBecomeIdle(MLNMapView mapView) {
+    _applyPendingInitPitch(mapView);
     widget.onEvent?.call(const MapEventIdle());
   }
 
   void _regionIsChangingWithReason(MLNMapView mapView, int reason) {
+    _applyPendingInitPitch(mapView);
     _onCameraMoved(mapView);
   }
 }
